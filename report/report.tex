@@ -1,0 +1,183 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{libertinus}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{titlesec}
+\usepackage{siunitx}
+\usepackage[colorlinks,linkcolor=foxblue,urlcolor=foxblue,citecolor=foxblue]{hyperref}
+
+\definecolor{foxblue}{HTML}{1F6FC5}
+\definecolor{foxorange}{HTML}{F47230}
+\definecolor{codebg}{HTML}{F6F8FA}
+\titleformat{\section}{\large\bfseries\color{foxblue}}{\thesection}{0.7em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\lstset{basicstyle=\ttfamily\small, backgroundcolor=\color{codebg}, frame=none,
+  keywordstyle=\color{foxblue}\bfseries, commentstyle=\color{gray}\itshape,
+  columns=fullflexible, keepspaces, xleftmargin=0.8em, framexleftmargin=0.8em,
+  aboveskip=0.8em, belowskip=0.6em, language=C,
+  morekeywords={MPI_Ibcast,MPI_Isend,MPI_Irecv,MPI_Testall,MPI_Waitall}}
+
+\newcommand{\nb}{\bar n}
+
+\title{\vspace{-1.2cm}\textbf{\color{foxblue}Fox's Algorithm at Scale}\\[0.3em]
+\large Distributed dense matrix multiplication in C and MPI}
+\author{Reza Khosravi}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-0.8cm}
+
+\begin{abstract}
+\noindent
+Fox's algorithm multiplies two dense $n\times n$ matrices on a $q\times q$ grid of processes by $q$ stages of row broadcasts, local block products and column shifts. This report presents a from-scratch C/MPI implementation built on a periodic Cartesian topology with row and column sub-communicators, an overlapped schedule that runs the non-blocking broadcast and shift of the next stage behind the current block product, derived-datatype and collective MPI-IO data distribution, and a parallel Freivalds test that verifies every product on the grid. On up to 256 cores of AMD EPYC 7452 nodes, a $12288\times12288$ product runs \textbf{142$\times$ faster} than on one core and reaches \textbf{5.9~TFLOP/s}; in weak scaling the code sustains \textbf{6.5~TFLOP/s} at $n=32768$. The overlapped schedule reduces the time spent waiting for messages by up to 43\,\%.
+\end{abstract}
+
+
+\section{Introduction}
+Dense matrix multiplication is the reference kernel of high-performance computing: it carries $2n^3$ floating-point operations on only $3n^2$ numbers, so a well-designed parallel algorithm can keep every core busy while it moves data. Fox's algorithm~\cite{fox1987} distributes the three matrices in square blocks over a $q\times q$ process grid and builds the product in $q$ stages of \emph{broadcast, multiply, roll}. Every process stores only $3n^2/p$ numbers, and each stage needs only one broadcast along a grid row and one nearest-neighbour shift along a grid column.
+
+This report describes \texttt{fox-mpi}, a from-scratch C11/MPI implementation with
+(i)~a periodic Cartesian process topology with row and column sub-communicators,
+(ii)~a blocking schedule and an \emph{overlapped} schedule in which the communication of stage $s+1$ runs behind the computation of stage $s$,
+(iii)~derived-datatype and collective MPI-IO data distribution, and
+(iv)~a parallel Freivalds test that verifies every product on the grid.
+On 256 cores it multiplies $12288\times12288$ matrices in 0.63~s at 5.9~TFLOP/s.
+
+\section{Fox's algorithm}
+Let $p=q^2$ processes form a $q\times q$ grid and let $\nb=n/q$. Process $(r,c)$ owns the $\nb\times\nb$ blocks $A_{rc}$, $B_{rc}$ and $C_{rc}$. Since
+\begin{equation}
+  C_{rc}=\sum_{k=0}^{q-1}A_{rk}B_{kc}
+        =\sum_{s=0}^{q-1}A_{r,\,(r+s)\bmod q}\;B_{(r+s)\bmod q,\,c},
+  \label{eq:fox}
+\end{equation}
+stage $s$ needs, on every process of row $r$, the same block $A_{r,k}$ with $k=(r+s)\bmod q$, and on process $(r,c)$ the block $B_{k,c}$. Fox's algorithm provides both:
+\begin{enumerate}
+  \item process $(r,k)$ broadcasts $A_{rk}$ along row $r$;
+  \item every process accumulates $C_{rc}\mathrel{+}=A_{rk}B_{kc}$;
+  \item every process sends its $B$ block to the process above it and receives the block from the process below (periodic in the column).
+\end{enumerate}
+After step~3 of stage $s$, process $(r,c)$ holds $B_{(r+s+1)\bmod q,\,c}$, which is exactly the block that stage $s+1$ needs. Figure~\ref{fig:stages} shows the three stages for $q=3$: the broadcasting process moves one column to the right in each row from stage to stage, while the $B$ blocks roll upwards.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{../figures/fox_stages.pdf}
+  \caption{Fox's algorithm on a $3\times3$ grid. Each cell is a process $(r,c)$ and shows the block product it adds in that stage; the strongly coloured process broadcasts its block of $A$ along its row.}
+  \label{fig:stages}
+\end{figure}
+
+Per process and stage the algorithm performs $2\nb^3$ flops and communicates two blocks of $\nb^2$ numbers: one row broadcast and one column shift. With latency $\alpha$, inverse bandwidth $\beta$ and time $\gamma$ per flop, the blocking schedule takes
+\begin{equation}
+  T_{\text{block}}(n,p)\;\approx\;\frac{2n^3}{p}\,\gamma\;+\;q\Big[(\lceil\log_2 q\rceil+1)\,\alpha\;+\;(\lceil\log_2 q\rceil+1)\,\frac{n^2}{p}\,\beta\Big],
+  \label{eq:model}
+\end{equation}
+where the logarithmic factor comes from a tree broadcast. The computation falls as $1/p$ and the communication volume per process as $1/\sqrt p$, so the ratio of computation to communication grows like $\nb$, the block size.
+
+\section{Implementation}
+\subsection{Process topology}
+The grid is an MPI Cartesian communicator with periodic boundaries in both dimensions (\texttt{MPI\_Cart\_create} with reordering enabled). \texttt{MPI\_Cart\_sub} splits it into one communicator per grid row, in which the rank equals the column index $c$, and one per grid column, in which the rank equals the row index $r$. The broadcast root of stage $s$ is therefore simply $(r+s)\bmod q$ in the row communicator, and \texttt{MPI\_Cart\_shift} on the column communicator gives the up and down neighbours of the roll, wrapping around at the edges.
+
+\subsection{Overlapping communication with computation}
+The blocking schedule uses \texttt{MPI\_Bcast} and \texttt{MPI\_Sendrecv\_replace}. The overlapped schedule keeps two buffers for the broadcast block of $A$ and two for the rolling block of $B$, and starts the communication of the \emph{next} stage before the product of the current one:
+\begin{lstlisting}
+for (s = 0; s < q; ++s) {
+    if (s < q - 1) {                       /* data for stage s+1 */
+        root = (r + s + 1) % q;
+        if (c == root) memcpy(Abuf[nxt], A, bytes);
+        MPI_Ibcast(Abuf[nxt], nn, MPI_DOUBLE, root, row_comm, &req[0]);
+        MPI_Irecv (Bnext,     nn, MPI_DOUBLE, down, 7, col_comm, &req[1]);
+        MPI_Isend (Bcur,      nn, MPI_DOUBLE, up,   7, col_comm, &req[2]);
+    }
+    for (panel = 0; panel < K; ++panel) {  /* C += Abuf[cur] * Bcur        */
+        gemm_rows(panel, Abuf[cur], Bcur, C);
+        MPI_Testall(3, req, &done, MPI_STATUSES_IGNORE);  /* progress     */
+    }
+    MPI_Waitall(3, req, MPI_STATUSES_IGNORE);
+    swap(cur, nxt); Bcur = Bnext;
+}
+\end{lstlisting}
+Splitting the local product into $K$ row panels and calling \texttt{MPI\_Testall} between them lets the MPI library advance large rendezvous transfers and the stages of the non-blocking tree broadcast while the cores compute. The original $B$ block is only read, so it is still available for verification after the multiplication.
+
+\subsection{Local kernel}
+The block product $C_{rc}\mathrel{+}=A_{rk}B_{kc}$ is either the code's own cache-tiled kernel (an $i$--$k$--$j$ loop order tiled in $j$ and $k$ so that a row segment of $C$ stays in L1 and a tile of $B$ in L2; \SI{16}{GFLOP/s} on one Apple M5 Pro core) or \texttt{cblas\_dgemm} from OpenBLAS, selected at compile time. Both work on row panels, so both feed the overlapped schedule.
+
+\subsection{Distributing the data}
+No process ever allocates a full $n\times n$ matrix. Two input paths are provided:
+\begin{itemize}
+  \item \textbf{Text files} (one value per line). Rank~0 reads one block row of $\nb\times n$ values at a time and sends each $\nb\times\nb$ block directly out of that strip with an \texttt{MPI\_Type\_vector} of $\nb$ blocks of $\nb$ doubles at stride $n$, so no packing is needed. Output works in reverse.
+  \item \textbf{Binary files.} Each process describes its block with \texttt{MPI\_Type\_create\_subarray}, installs it as a file view behind the 8-byte header, and all processes read or write in one collective call (\texttt{MPI\_File\_read\_all}, \texttt{MPI\_File\_write\_all}), letting MPI-IO aggregate the requests.
+\end{itemize}
+For benchmarks, every process instead generates its own blocks from a hash of the global indices, so the matrices do not depend on $p$.
+
+\subsection{Verification on the grid}
+Freivalds' test~\cite{freivalds1977} compares $A(Bx)$ with $Cx$ for a random vector $x$; a wrong product passes it only with negligible probability, and it costs three matrix--vector products instead of a second multiplication. On the grid, $x_c$ lives on every process of column $c$. A local product followed by \texttt{MPI\_Allreduce} over the row communicator gives $y_r=(Bx)_r$ on row $r$; a broadcast in each column communicator from the diagonal process $(c,c)$ moves $y_c$ to where $A$ needs it; two more reduced products give $z=A(Bx)$ and $w=Cx$, and the code reports $\lVert z-w\rVert_2/\lVert z\rVert_2$.
+
+\section{Results}
+\subsection{Set-up}
+All runs used the Pleiades cluster of the University of Wuppertal: nodes with two 32-core AMD EPYC 7452 processors, Open MPI 4.1.5, GCC 12.3 with \texttt{-O3 -march=native}, and single-threaded OpenBLAS \texttt{dgemm} as local kernel, one MPI rank per core (\texttt{--bind-to core}); the 256-rank allocation spanned 13 nodes. Matrices were generated on the fly, each configuration was repeated three times (once for the 89-s single-core run) and the fastest run is reported; every run was verified by the Freivalds test. Runs use $p=q^2\in\{1,4,9,16,36,64,144,256\}$.
+
+\subsection{Correctness}
+The test suite multiplies random $72\times72$ matrices on 1, 4, 9 and 16 ranks with both schedules and both file formats and compares $C$ with NumPy: the largest deviation is $6\times10^{-14}$ (text files, 15 significant digits) and 0 to $3\times10^{-14}$ for binary files. Products with the identity and with a permutation matrix are bit-exact. Figure~\ref{fig:demo} shows the permutation case at full size: a $2048\times2048$ picture with shuffled columns, multiplied by the matching permutation matrix on 16 ranks with MPI-IO, is restored bit for bit. All 32 benchmark runs pass the Freivalds test with relative residuals between $1.7\times10^{-15}$ and $6.4\times10^{-15}$.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{../figures/demo_unscramble.pdf}
+  \caption{Correctness made visible. Left: a $2048\times2048$ picture with randomly shuffled columns ($A$). Centre: the permutation matrix that undoes the shuffle ($B$). Right: $C=AB$ computed by \texttt{fox} on 16 ranks with collective MPI-IO, identical to the original picture bit for bit.}
+  \label{fig:demo}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{../figures/scaling.pdf}
+  \caption{Performance on up to 256 cores. Left: strong scaling of a $12288\times12288$ product. Centre: weak scaling with a $2048\times2048$ block per rank, $n=2048\,q$. Right: maximum time per run that a rank spends waiting for messages, strong scaling; labels give the reduction achieved by the overlapped schedule.}
+  \label{fig:scaling}
+\end{figure}
+
+\subsection{Strong scaling}
+Figure~\ref{fig:scaling} (left) and Table~\ref{tab:strong} show the fixed problem $n=12288$. One core needs 88.8~s at 41.8~GFLOP/s; 256 cores need 0.625~s, a speed-up of \textbf{142} and \textbf{5.94~TFLOP/s}. Up to 144 ranks the two schedules track each other closely; at 256 ranks, where each block is only $768\times768$ and communication matters most, the overlapped schedule is 9\,\% faster than the blocking one.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{rrrrrr}
+\toprule
+ranks $p$ & block $\nb$ & time (s) & speed-up & TFLOP/s & residual \\
+\midrule
+1   & 12288 & 88.80 & 1.0   & 0.042 & $6.4\times10^{-15}$\\
+4   & 6144  & 24.11 & 3.7   & 0.154 & $4.5\times10^{-15}$\\
+9   & 4096  & 12.50 & 7.1   & 0.297 & $3.7\times10^{-15}$\\
+16  & 3072  & 8.31  & 10.7  & 0.447 & $3.2\times10^{-15}$\\
+36  & 2048  & 3.85  & 23.0  & 0.963 & $2.7\times10^{-15}$\\
+64  & 1536  & 2.20  & 40.3  & 1.685 & $2.3\times10^{-15}$\\
+144 & 1024  & 1.06  & 83.7  & 3.498 & $1.9\times10^{-15}$\\
+256 & 768   & 0.625 & \textbf{142.0} & \textbf{5.935} & $1.7\times10^{-15}$\\
+\bottomrule
+\end{tabular}
+\caption{Strong scaling, $n=12288$, fastest of the two schedules.}
+\label{tab:strong}
+\end{table}
+
+\subsection{Weak scaling}
+With a fixed $2048\times2048$ block per rank the global size grows from $n=2048$ on one core to $n=32768$ on 256 cores, where a single product carries $7.0\times10^{13}$ flops. The throughput grows from 41.5~GFLOP/s to \textbf{6.54~TFLOP/s} (Figure~\ref{fig:scaling}, centre), and the 256-rank product of two $32768\times32768$ matrices (8.6~GB each) completes in 10.8~s.
+
+\subsection{Overlapping communication}
+Figure~\ref{fig:scaling} (right) shows the time ranks spend waiting for messages. Starting the broadcast and shift of stage $s+1$ before the product of stage $s$ and progressing them between row panels removes \textbf{43\,\%} of this time at 4 ranks, 36\,\% at 9 and \textbf{42\,\%} at 256 ranks. In weak scaling at 256 ranks the waiting time drops from 3.9~s to 2.7~s.
+
+\section{Conclusion}
+\texttt{fox-mpi} implements Fox's broadcast--multiply--roll algorithm with the full MPI toolbox: Cartesian topologies and sub-communicators, blocking and non-blocking collectives with double buffering, derived datatypes, collective MPI-IO and distributed verification. It scales a $12288\times12288$ product to 142$\times$ on 256 cores, sustains 6.5~TFLOP/s at $n=32768$, and verifies every result on the grid. The same structure carries over directly to Cannon's algorithm~\cite{cannon1969}, which replaces the row broadcast by a second shift, and to the MPI-3 standard's one-sided communication~\cite{mpi}.
+
+
+\begin{thebibliography}{9}\small
+\bibitem{fox1987} G.~C. Fox, S.~W. Otto and A.~J.~G. Hey, \emph{Matrix algorithms on a hypercube I: Matrix multiplication}, Parallel Computing \textbf{4}, 17--31 (1987).
+\bibitem{freivalds1977} R.~Freivalds, \emph{Probabilistic machines can use less running time}, IFIP Congress 1977, 839--842.
+\bibitem{cannon1969} L.~E. Cannon, \emph{A cellular computer to implement the Kalman filter algorithm}, PhD thesis, Montana State University (1969).
+\bibitem{mpi} Message Passing Interface Forum, \emph{MPI: A Message-Passing Interface Standard, Version 3.1} (2015).
+\end{thebibliography}
+
+
+\end{document}

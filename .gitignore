@@ -1,0 +1,10 @@
+fox
+fox_blas
+*.o
+__pycache__/
+.DS_Store
+report/*.aux
+report/*.log
+report/*.out
+bench/results/slurm_*.log
+tmp*/

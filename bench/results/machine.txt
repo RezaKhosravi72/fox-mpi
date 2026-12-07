@@ -1,0 +1,4 @@
+Model name:                              AMD EPYC 7452 32-Core Processor
+nodes: wn[21001-21003,21005,21007,21010-21013,21016,21018,21020-21021] (13)
+mpirun (Open MPI) 4.1.5
+gcc (GCC) 12.3.0

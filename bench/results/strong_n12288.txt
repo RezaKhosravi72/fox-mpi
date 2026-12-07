@@ -1,0 +1,16 @@
+n=12288 p=1 q=1 nb=12288 mode=blocking kernel=blas time=88.802631 gflops=41.788 comp=88.360839 comm=0.161101 io_in=0.673 io_out=0.000 resid=6.429e-15
+n=12288 p=1 q=1 nb=12288 mode=overlap kernel=blas time=89.469833 gflops=41.476 comp=89.185142 comm=0.162643 io_in=0.673 io_out=0.000 resid=6.429e-15
+n=12288 p=4 q=2 nb=6144 mode=blocking kernel=blas time=24.107369 gflops=153.930 comp=23.591287 comm=0.407564 io_in=0.193 io_out=0.000 resid=4.504e-15
+n=12288 p=4 q=2 nb=6144 mode=overlap kernel=blas time=24.325991 gflops=152.547 comp=24.054454 comm=0.234327 io_in=0.190 io_out=0.000 resid=4.504e-15
+n=12288 p=9 q=3 nb=4096 mode=blocking kernel=blas time=12.526813 gflops=296.233 comp=11.861529 comm=0.665306 io_in=0.134 io_out=0.000 resid=3.747e-15
+n=12288 p=9 q=3 nb=4096 mode=overlap kernel=blas time=12.502863 gflops=296.800 comp=12.061614 comm=0.425772 io_in=0.134 io_out=0.000 resid=3.747e-15
+n=12288 p=16 q=4 nb=3072 mode=blocking kernel=blas time=8.305493 gflops=446.795 comp=7.993487 comm=1.391945 io_in=0.077 io_out=0.000 resid=3.242e-15
+n=12288 p=16 q=4 nb=3072 mode=overlap kernel=blas time=8.558449 gflops=433.589 comp=8.382861 comm=1.047376 io_in=0.077 io_out=0.000 resid=3.242e-15
+n=12288 p=36 q=6 nb=2048 mode=blocking kernel=blas time=3.854203 gflops=962.807 comp=3.558300 comm=0.814734 io_in=0.035 io_out=0.000 resid=2.660e-15
+n=12288 p=36 q=6 nb=2048 mode=overlap kernel=blas time=3.984541 gflops=931.312 comp=3.868678 comm=0.771462 io_in=0.035 io_out=0.000 resid=2.660e-15
+n=12288 p=64 q=8 nb=1536 mode=blocking kernel=blas time=2.202569 gflops=1684.784 comp=2.048416 comm=0.628443 io_in=0.020 io_out=0.000 resid=2.329e-15
+n=12288 p=64 q=8 nb=1536 mode=overlap kernel=blas time=2.340652 gflops=1585.392 comp=2.265187 comm=0.538933 io_in=0.018 io_out=0.000 resid=2.329e-15
+n=12288 p=144 q=12 nb=1024 mode=blocking kernel=blas time=1.060845 gflops=3498.014 comp=0.922273 comm=0.415972 io_in=0.009 io_out=0.000 resid=1.916e-15
+n=12288 p=144 q=12 nb=1024 mode=overlap kernel=blas time=1.070580 gflops=3466.208 comp=1.020211 comm=0.292445 io_in=0.010 io_out=0.000 resid=1.916e-15
+n=12288 p=256 q=16 nb=768 mode=blocking kernel=blas time=0.689146 gflops=5384.707 comp=0.486608 comm=0.361292 io_in=0.006 io_out=0.000 resid=1.712e-15
+n=12288 p=256 q=16 nb=768 mode=overlap kernel=blas time=0.625236 gflops=5935.125 comp=0.592359 comm=0.210950 io_in=0.006 io_out=0.000 resid=1.712e-15

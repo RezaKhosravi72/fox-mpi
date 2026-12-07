@@ -1,0 +1,32 @@
+products against NumPy (n = 72)
+  [pass] p= 1 blocking txt max|C-AB| = 5.7e-14, Freivalds 5.6e-16
+  [pass] p= 1 blocking bin max|C-AB| = 1.1e-14, Freivalds 5.6e-16
+  [pass] p= 1 overlap  txt max|C-AB| = 5.7e-14, Freivalds 5.6e-16
+  [pass] p= 1 overlap  bin max|C-AB| = 1.1e-14, Freivalds 5.6e-16
+  [pass] p= 4 blocking txt max|C-AB| = 5.7e-14, Freivalds 4.3e-16
+  [pass] p= 4 blocking bin max|C-AB| = 2.5e-14, Freivalds 4.3e-16
+  [pass] p= 4 overlap  txt max|C-AB| = 5.7e-14, Freivalds 4.3e-16
+  [pass] p= 4 overlap  bin max|C-AB| = 2.5e-14, Freivalds 4.3e-16
+  [pass] p= 9 blocking txt max|C-AB| = 6.0e-14, Freivalds 3.2e-16
+  [pass] p= 9 blocking bin max|C-AB| = 2.1e-14, Freivalds 3.2e-16
+  [pass] p= 9 overlap  txt max|C-AB| = 6.0e-14, Freivalds 3.2e-16
+  [pass] p= 9 overlap  bin max|C-AB| = 2.1e-14, Freivalds 3.2e-16
+  [pass] p=16 blocking txt max|C-AB| = 6.2e-14, Freivalds 3.7e-16
+  [pass] p=16 blocking bin max|C-AB| = 2.5e-14, Freivalds 3.7e-16
+  [pass] p=16 overlap  txt max|C-AB| = 6.2e-14, Freivalds 3.7e-16
+  [pass] p=16 overlap  bin max|C-AB| = 2.5e-14, Freivalds 3.7e-16
+structured matrices
+  [pass] A I = A (bit-exact)
+  [pass] I B = B (bit-exact)
+  [pass] A P (permutation) (bit-exact)
+generated matrices (Freivalds' test only)
+  [pass] p= 1 n=384 Freivalds 1.2e-15
+  [pass] p= 4 n=384 Freivalds 9.8e-16
+  [pass] p= 9 n=384 Freivalds 9.2e-16
+  [pass] p=16 n=384 Freivalds 8.3e-16
+  [pass] p=9 result identical to p=1 (within 1e-12)
+input errors are refused
+  [pass] p = 2 (not a square) 
+  [pass] n = 70 with q = 4 
+
+26 passed, 0 failed
